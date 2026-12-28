@@ -27,6 +27,7 @@ pub struct Bluetooth {
     pub name: String,
     pub connected: bool,
     pub battery: Option<u8>,
+    pub phone: bool,
 }
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Net {
@@ -284,24 +285,30 @@ fn profile_for(ssid: &str, password: &str, auth: DOT11_AUTH_ALGORITHM, cipher: D
     Some(format!("<?xml version=\"1.0\"?><WLANProfile xmlns=\"http://www.microsoft.com/networking/WLAN/profile/v1\"><name>{s}</name><SSIDConfig><SSID><name>{s}</name></SSID></SSIDConfig><connectionType>ESS</connectionType><connectionMode>{mode}</connectionMode><MSM><security><authEncryption><authentication>{auth_name}</authentication><encryption>{enc_name}</encryption><useOneX>false</useOneX></authEncryption>{key}</security></MSM></WLANProfile>"))
 }
 
-fn paired() -> Vec<Bluetooth> {
-    const CONNECTED: &HSTRING = h!("System.Devices.Aep.IsConnected");
-    const BATTERY: &HSTRING = h!("{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2");
+pub(crate) const CONNECTED: &HSTRING = h!("System.Devices.Aep.IsConnected");
+pub(crate) const BATTERY: &HSTRING = h!("{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2");
+/// The devices as their drivers see them.
+pub(crate) const DRIVERS: &HSTRING = h!("System.Devices.DeviceInstanceId:~<\"BTH\"");
+
+pub(crate) fn paired() -> Vec<Bluetooth> {
+    const CLASS: &HSTRING = h!("System.Devices.Aep.Bluetooth.Cod.Major");
+    const PHONE: u16 = 2;
     let ask = |selector: Result<HSTRING>| -> Result<Vec<Bluetooth>> {
-        let props: windows_collections::IIterable<HSTRING> = vec![CONNECTED.clone()].into();
+        let props: windows_collections::IIterable<HSTRING> = vec![CONNECTED.clone(), CLASS.clone()].into();
         let all = DeviceInformation::FindAllAsyncAqsFilterAndAdditionalProperties(&selector?, &props)?.join()?;
         Ok(all
             .into_iter()
             .filter_map(|d| {
                 let on = d.Properties().ok()?.Lookup(CONNECTED).ok().and_then(|v| v.cast::<windows::Foundation::IReference<bool>>().ok()?.Value().ok()).unwrap_or(false);
-                Some(Bluetooth { name: d.Name().ok()?.to_string(), connected: on, battery: None })
+                let class = d.Properties().ok()?.Lookup(CLASS).ok().and_then(|v| v.cast::<windows::Foundation::IReference<u16>>().ok()?.Value().ok());
+                Some(Bluetooth { name: d.Name().ok()?.to_string(), connected: on, battery: None, phone: class == Some(PHONE) })
             })
             .collect())
     };
     let mut out = ask(BluetoothDevice::GetDeviceSelectorFromPairingState(true)).unwrap_or_default();
     for d in ask(BluetoothLEDevice::GetDeviceSelectorFromPairingState(true)).unwrap_or_default() {
         match out.iter_mut().find(|o| o.name == d.name) {
-            Some(o) => o.connected |= d.connected,
+            Some(o) => (o.connected, o.phone) = (o.connected | d.connected, o.phone | d.phone),
             None => out.push(d),
         }
     }
@@ -309,7 +316,7 @@ fn paired() -> Vec<Bluetooth> {
     if out.iter().any(|d| d.connected) {
         let levels = || -> Result<Vec<(String, u8)>> {
             let props: windows_collections::IIterable<HSTRING> = vec![BATTERY.clone()].into();
-            let all = DeviceInformation::FindAllAsyncWithKindAqsFilterAndAdditionalProperties(h!("System.Devices.DeviceInstanceId:~<\"BTH\""), &props, DeviceInformationKind::Device)?.join()?;
+            let all = DeviceInformation::FindAllAsyncWithKindAqsFilterAndAdditionalProperties(DRIVERS, &props, DeviceInformationKind::Device)?.join()?;
             Ok(all
                 .into_iter()
                 .filter_map(|d| {

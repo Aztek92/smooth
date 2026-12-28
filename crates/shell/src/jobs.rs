@@ -46,6 +46,10 @@ pub enum Msg {
     Apps(Vec<os::apps::App>),
     /// Installed apps changed on this computer.
     AppsChanged,
+    /// The phone, and a picture for each of its events.
+    Phone(smooth_core::phone::Phone, Vec<Option<Pixels>>),
+    /// Files for the share window, on their way from this window of ours.
+    Parcel(isize, Option<os::share::Parcel>),
     /// What is pinned to the Windows taskbar.
     Pins(Vec<smooth_core::tasks::Shortcut>),
     Name(String, String),
@@ -277,6 +281,17 @@ pub fn uninstall(link: &Link, a: os::apps::App) {
         };
         link.send(Msg::Uninstalled(a.id, a.name, done));
     });
+}
+pub fn phone(link: &Link) {
+    let link = link.clone();
+    os::phone::watch(Arc::new(move |mut p: smooth_core::phone::Phone| {
+        let pictures = p.events.iter_mut().map(|e| os::image::decode(&e.picture.take()?, 96).ok()).collect();
+        link.send(Msg::Phone(p, pictures));
+    }));
+}
+pub fn pack(link: &Link, window: isize, files: Vec<String>) {
+    let link = link.clone();
+    thread("share", move || link.send(Msg::Parcel(window, os::share::pack(&files))));
 }
 pub fn describe(link: &Link, exe: String) {
     let link = link.clone();

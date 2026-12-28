@@ -189,6 +189,25 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 _ => What::Quick(Quick::Tray),
             }
         }
+        "phone" | "phone-away" | "phone-none" | "phone-bar" => {
+            calls(st);
+            match name {
+                "phone-away" => {
+                    (st.phone.battery, st.phone.connected) = (None, false);
+                    st.phone.state = String::new();
+                    st.phone.events.clear();
+                    st.notes.clear();
+                }
+                "phone-none" => st.phone = Default::default(),
+                "phone-bar" => {
+                    st.cfg.bar.order.retain(|i| !matches!(i, Island::Wallpaper | Island::Github | Island::Ai));
+                    st.cfg.bar.order.insert(0, Island::Phone);
+                    return Some(vec![]);
+                }
+                _ => {}
+            }
+            What::Widget(Island::Phone)
+        }
         "wifi" | "wifi-refreshing" => {
             st.net.scanning = name == "wifi-refreshing";
             What::Quick(Quick::Wifi)
@@ -241,6 +260,33 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             _ => return None,
         },
     }])
+}
+
+/// A phone that is near, with a few things that happened on it.
+fn calls(st: &mut State) {
+    use smooth_core::phone::{Event, Feature, Kind, Phone, APP};
+    let can = |kind, name: &str, to: &str| Feature { kind, name: name.into(), link: format!("ms-phone:{to}") };
+    let photo = |title: &str, when: &str| Event { title: title.into(), when: when.into(), link: "ms-phone:photos?mediaid=1".into(), picture: None };
+    st.phone = Phone {
+        name: "Pocket 5".into(),
+        connected: true,
+        battery: Some(76),
+        state: String::new(),
+        features: vec![
+            can(Kind::Screen, "Phone screen", "remoting"),
+            can(Kind::Messages, "Messages", "messages"),
+            can(Kind::Calls, "Calls", "calling"),
+            can(Kind::Photos, "Photos", "photos"),
+            can(Kind::Files, "Send files", "filetransfer"),
+        ],
+        events: vec![photo("New photo", "Today at 14:25"), photo("Photo", "Saturday at 18:51")],
+    };
+    let picture = |p: &str| os::image::load(&format!(r"C:\Windows\Web\{p}.jpg"), 96).ok().map(|p| Bitmap::new(p.w, p.h, p.bgra));
+    st.phone_pictures = vec![picture("Wallpaper\\ThemeC\\img30"), picture("Wallpaper\\ThemeB\\img25")];
+    let utc = os::util::now();
+    for (id, app, title, body, ago) in [(11, "Chat", "Ola", "I am at the station, see you in ten minutes", 120), (12, "Parcels", "Your parcel is waiting", "Locker 14, until Thursday", 5400)] {
+        st.notes.push(os::notify::Note { id, app: app.into(), aumid: APP.into(), title: title.into(), body: body.into(), at: utc - ago, face: None, link: None });
+    }
 }
 
 /// Somebody has been copying for a while; the pictures are the ones Windows comes with.
@@ -592,7 +638,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         sessions: vec![ses(r"C:\Windows\explorer.exe", 0.8, false), ses(r"C:\Windows\notepad.exe", 0.4, true), ses("", 0.5, false)],
     };
     let wifi = |s: &str, signal, secure, known, connected| os::net::Wifi { ssid: s.into(), signal, secure, known, connected, profile: String::new() };
-    let bt = |n: &str, connected, battery| os::net::Bluetooth { name: n.into(), connected, battery };
+    let bt = |n: &str, connected, battery| os::net::Bluetooth { name: n.into(), connected, battery, phone: false };
     st.net = os::net::Net {
         online: true,
         name: "Lighthouse".into(),

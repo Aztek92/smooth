@@ -1236,6 +1236,16 @@ impl App {
                 self.last = (sx, sy);
                 self.at_the_edge(n);
                 let (x, y) = self.screens[n].desktop_point(sx, sy);
+                let on_phone = self.over_phone(n, x, y);
+                if on_phone != self.st.phone_drop {
+                    self.st.phone_drop = on_phone;
+                    self.dirty |= topic::PHONE;
+                }
+                if on_phone && self.shown.panel.is_none() {
+                    if let (m, Some(r)) = (self.screens[n].m.id, self.screens[n].island(Island::Phone)) {
+                        self.open_soft(What::Widget(Island::Phone), m, r);
+                    }
+                }
                 let on_pill = matches!(self.screens[n].hit(&self.st, x, y), Some((Slot::Bar(Island::Pill), _)));
                 if on_pill && self.shown.panel.is_none() && self.st.cfg.home.stash {
                     (self.st.tab, self.st.day) = (Tab::Stash, self.st.today());
@@ -1245,11 +1255,30 @@ impl App {
                 }
                 self.cancel(Tick::Unhover);
             }
-            None => self.after(Tick::Unhover, 350),
+            None => {
+                self.let_go_of_phone();
+                self.after(Tick::Unhover, 350)
+            }
         }
     }
-    pub fn dropped(&mut self, _h: isize, files: Vec<String>, text: Option<String>) {
+    /// Whether that point is on the phone, and files can be sent to it.
+    fn over_phone(&self, n: usize, x: f32, y: f32) -> bool {
+        let s = &self.screens[n];
+        let on = s.hit(&self.st, x, y).and_then(|(slot, _)| s.surface(slot)).is_some_and(|s| matches!(s.what, What::Island(Island::Phone) | What::Widget(Island::Phone)));
+        on && self.st.phone.feature(smooth_core::phone::Kind::Files).is_some()
+    }
+    fn let_go_of_phone(&mut self) -> bool {
+        let was = std::mem::take(&mut self.st.phone_drop);
+        if was {
+            self.dirty |= topic::PHONE;
+        }
+        was
+    }
+    pub fn dropped(&mut self, h: isize, files: Vec<String>, text: Option<String>) {
         use smooth_core::stash::StashKind;
+        if self.let_go_of_phone() && !files.is_empty() {
+            return crate::jobs::pack(&self.link, h, files);
+        }
         if !files.is_empty() {
             self.keep(StashKind::Files(files));
         } else if let Some(t) = text.filter(|t| !t.trim().is_empty()) {

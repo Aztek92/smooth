@@ -229,6 +229,8 @@ pub struct App {
     apps_at: Option<Instant>,
     /// How long to wait before each further look at them, the next one last.
     apps_again: Vec<u64>,
+    /// Whether somebody listens to the changes of the phone already.
+    phone_watched: bool,
     /// About updates, from one run to the next.
     memory: Memory,
     /// The pins the order of the apps was made for.
@@ -328,6 +330,7 @@ impl App {
             reveal: false,
             apps_at: None,
             apps_again: vec![],
+            phone_watched: false,
             memory: store::load(&crate::update::memory_file()),
             pins_were: vec![],
             quit: false,
@@ -348,6 +351,7 @@ impl App {
         os::privacy::watch(a.link.post(Msg::InUse));
         os::apps::watch(a.link.post(|()| Msg::AppsChanged));
         a.refresh_apps();
+        a.follow_phone();
         a.wallpaper();
         a.power();
         let now = Instant::now();
@@ -1045,6 +1049,12 @@ impl App {
                 self.refresh_search();
                 self.dirty |= topic::APPS | topic::SEARCH;
             }
+            Msg::Phone(p, pictures) => {
+                st.phone_pictures = pictures.into_iter().map(|p| p.map(|p| Bitmap::new(p.w, p.h, p.bgra))).collect();
+                st.phone = p;
+                self.dirty |= topic::PHONE;
+            }
+            Msg::Parcel(h, parcel) => self.share(h, parcel),
             Msg::AppsChanged => {
                 self.apps_changed(1200);
             }
@@ -1353,6 +1363,24 @@ impl App {
         }
     }
 
+    /// Hear of the phone, once somebody wants to see it.
+    fn follow_phone(&mut self) {
+        if self.st.cfg.bar.order.contains(&Island::Phone) && !std::mem::replace(&mut self.phone_watched, true) {
+            jobs::phone(&self.link);
+        }
+    }
+    /// Open the share window of Windows, which knows the phone among others.
+    fn share(&mut self, h: isize, parcel: Option<os::share::Parcel>) {
+        self.close(false);
+        if self.run.hands_off {
+            return;
+        }
+        // Windows only opens it over the window in front.
+        win::focus(h);
+        if !parcel.is_some_and(|p| os::share::show(h, tr("Send files"), p).is_ok()) {
+            self.say(tr("These files could not be sent"), "");
+        }
+    }
     pub fn refresh_apps(&mut self) {
         if self.apps_at.is_none_or(|t| t.elapsed().as_secs() > 600) {
             self.apps_at = Some(Instant::now());
@@ -1725,6 +1753,7 @@ impl App {
             }
             What::Update if self.st.update.release.is_none() => self.look_for_update(),
             What::Widget(Island::Wallpaper) => jobs::wallpapers(&self.link),
+            What::Widget(Island::Phone) if !self.st.phone.features.is_empty() => os::phone::refresh(),
             What::Widget(Island::Ai) => self.after(Tick::Limits, 0),
             What::Widget(Island::ScreenTime) => {
                 self.st.screen_day = 0;
@@ -2178,6 +2207,9 @@ impl App {
         }
         if (was.bar.order != now.bar.order || was.bar.disk != now.bar.disk) && now.bar.order.contains(&Island::Disk) {
             self.later(Tick::Stats, 0);
+        }
+        if was.bar.order != now.bar.order {
+            self.follow_phone();
         }
         if was.bar.icons != now.bar.icons || was.bar.magnify != now.bar.magnify || was.bar.icon_size != now.bar.icon_size {
             self.after(Tick::Restyle, 0);
