@@ -566,6 +566,17 @@ impl State {
     pub fn app(&self, id: &str) -> Option<&os::apps::App> {
         self.apps.iter().find(|a| a.id == id)
     }
+    /// The tray icons in the order of quick settings: where each is in `tray`, and the name its place is kept under.
+    /// A program that runs twice has the same key twice, so those after the first get a number.
+    pub fn tray_icons(&self) -> Vec<(usize, String)> {
+        let name = |i: usize, key: &str| match self.tray[..i].iter().filter(|t| t.pin_key == key).count() {
+            0 => key.to_string(),
+            n => format!("{key}#{}", n + 1),
+        };
+        let mut v: Vec<_> = self.tray.iter().enumerate().filter(|(_, t)| t.available()).map(|(i, t)| (i, name(i, &t.pin_key))).collect();
+        v.sort_by_key(|(_, key)| self.cfg.bar.tray_place(key));
+        v
+    }
     pub fn pins(&self) -> &[String] {
         self.cfg.bar.pins.as_deref().unwrap_or(&self.taskbar_pins)
     }

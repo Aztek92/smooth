@@ -1,6 +1,7 @@
 //! Settings. One TOML file; anything missing or wrong falls back to its default.
 use crate::color::Color;
 use crate::feeds::Town;
+use crate::layout::move_item;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -206,9 +207,28 @@ pub struct Bar {
     pub start_pins: Option<Vec<String>>,
     /// Persistent notification icon identities, in the order they were pinned.
     pub tray_pins: Vec<String>,
+    /// The order given to the icons in quick settings by dragging. Those of programs that are not running keep
+    /// their place; whoever is not in here comes last.
+    pub tray_order: Vec<String>,
 }
 
 impl Bar {
+    /// Where an icon belongs among the others in quick settings.
+    pub fn tray_place(&self, key: &str) -> usize {
+        self.tray_order.iter().position(|k| k == key).unwrap_or(usize::MAX)
+    }
+    /// One of the icons shown takes the place of another, and those in between make room.
+    pub fn move_tray_icon(&mut self, shown: &[String], from: usize, to: usize) {
+        let mut now = shown.to_vec();
+        move_item(&mut now, from, to);
+        let mut now = now.into_iter();
+        let mut order = Vec::with_capacity(self.tray_order.len().max(shown.len()));
+        for k in self.tray_order.drain(..) {
+            order.extend(if shown.contains(&k) { now.next() } else { Some(k) });
+        }
+        order.extend(now);
+        self.tray_order = order;
+    }
     pub fn toggle_tray_pin(&mut self, key: &str) {
         if self.tray_pins.iter().any(|k| k == key) {
             self.tray_pins.retain(|k| k != key);
@@ -356,6 +376,7 @@ impl Default for Bar {
             icons: BTreeMap::new(),
             start_pins: None,
             tray_pins: vec![],
+            tray_order: vec![],
         }
     }
 }
@@ -519,6 +540,21 @@ mod tests {
         c.bar.toggle_tray_pin("app:chat:1");
         assert_eq!(c.bar.order.last(), Some(&Island::Tray));
         assert_eq!(c.bar.order.iter().filter(|i| **i == Island::Tray).count(), 1);
+    }
+    #[test]
+    fn tray_icons_stay_where_they_were_dragged() {
+        let keys = |s: &str| s.chars().map(String::from).collect::<Vec<_>>();
+        let mut b = Config::default().bar;
+        b.move_tray_icon(&keys("abcd"), 3, 1);
+        assert_eq!(b.tray_order, keys("adbc"));
+        // `d` is not running, `e` is new and stands at the end.
+        assert_eq!(b.tray_place("e"), usize::MAX);
+        b.move_tray_icon(&keys("abce"), 3, 0);
+        assert_eq!(b.tray_order, keys("edabc"), "who is away keeps its place");
+        b.move_tray_icon(&keys("edabc"), 0, 4);
+        assert_eq!(b.tray_order, keys("dabce"));
+        let c = Config { bar: b, ..Default::default() };
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
     }
     #[test]
     fn languages_round_trip() {

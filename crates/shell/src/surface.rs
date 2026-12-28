@@ -528,10 +528,11 @@ impl Page {
         self.out.sprites = list;
         Ok(())
     }
-    /// Put a held sprite under the pointer.
-    pub fn carry(&self, key: &str, x: f32, k: f32) -> Result<()> {
+    /// Put a held sprite under the pointer. Without `y` it stays in its row.
+    pub fn carry(&self, key: &str, x: f32, y: Option<f32>, k: f32) -> Result<()> {
         if let Some((l, s)) = self.sprites.get(key).and_then(|l| Some((l.pic.as_ref()?, &l.sprite))) {
-            glide(&l.0, ((x - s.r.w / 2.0) * k).round(), (s.r.y * k).round(), None)?;
+            let y = y.map_or(s.r.y, |y| y - s.r.h / 2.0);
+            glide(&l.0, ((x - s.r.w / 2.0) * k).round(), (y * k).round(), None)?;
         }
         Ok(())
     }

@@ -12,7 +12,7 @@ const PAD: f32 = 16.0;
 const TRAY_COLS: usize = 8;
 
 fn tray(st: &State) -> Vec<usize> {
-    st.tray.iter().enumerate().filter(|(_, i)| i.available()).map(|(i, _)| i).collect()
+    st.tray_icons().into_iter().map(|t| t.0).collect()
 }
 
 fn tray_label(st: &State, i: usize) -> String {
@@ -34,6 +34,17 @@ pub(super) fn tray_icon(ui: &mut Ui, i: usize, q: Rect) {
     s.alt = Act::TrayMenu(i);
     s.tip = Some(tip);
     ui.picture(&IconRef::File(format!("tray:{i}")), q.center(16.0, 16.0));
+}
+/// In quick settings an icon can be dragged to another place, so its picture has to move on its own.
+fn loose_icon(ui: &mut Ui, i: usize, key: String, q: Rect) {
+    let tip = tray_label(ui.st, i);
+    let s = ui.spot(q, &tip, 11.0, Act::Tray(i));
+    s.alt = Act::TrayMenu(i);
+    s.tip = Some(tip);
+    s.drag = Some(key.clone());
+    if let Some(b) = ui.st.icon(&format!("tray:{i}")) {
+        ui.out.sprites.push(Sprite { key, r: q.center(16.0, 16.0), draw: Drawn::Icon(b, 1.0), magnify: false });
+    }
 }
 fn brightness(st: &State, ctx: Ctx) -> Option<&smooth_platform::power::Screen> {
     st.screens.iter().find(|s| s.monitor == ctx.monitor)
@@ -212,7 +223,7 @@ fn main(ui: &mut Ui, mut a: Rect) {
     } else {
         shortcuts(ui, tiles);
     }
-    let icons = tray(st);
+    let icons = st.tray_icons();
     if !icons.is_empty() {
         let mut heading = a.cut_top(28.0).inset(4.0, 0.0);
         let label = tr("Pin icons");
@@ -220,8 +231,8 @@ fn main(ui: &mut Ui, mut a: Rect) {
         ui.button(heading.cut_right(width), Some(g::PIN), label, Kind::Normal, Act::Open(What::Quick(Quick::Tray)));
         ui.text(tr("In the background"), heading, 12.5, 600, c.dim);
         for row in icons.chunks(TRAY_COLS) {
-            for (i, r) in row.iter().zip(a.cut_top(42.0).columns(TRAY_COLS, 0.0)) {
-                tray_icon(ui, *i, r.center(38.0, 38.0));
+            for ((i, key), r) in row.iter().zip(a.cut_top(42.0).columns(TRAY_COLS, 0.0)) {
+                loose_icon(ui, *i, key.clone(), r.center(38.0, 38.0));
             }
         }
         a.cut_top(8.0);
@@ -476,6 +487,29 @@ fn sessions(ui: &mut Ui, mut a: Rect) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tray_icons_follow_the_order_they_were_given() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        for key in ["app:chat:1", "app:mail:1", "app:chat:1", "app:sync:1"] {
+            let mut icon = smooth_platform::tray::Icon::default();
+            icon.pin_key = key.into();
+            icon.image = Some(smooth_platform::image::Pixels { w: 1, h: 1, bgra: vec![0; 4] }.into());
+            st.tray.push(icon);
+        }
+        let shown = |st: &State| st.tray_icons().into_iter().map(|t| t.1).collect::<Vec<_>>();
+        assert_eq!(shown(&st), ["app:chat:1", "app:mail:1", "app:chat:1#2", "app:sync:1"]);
+        let keys = shown(&st);
+        st.cfg.bar.move_tray_icon(&keys, 2, 0);
+        assert_eq!(shown(&st), ["app:chat:1#2", "app:chat:1", "app:mail:1", "app:sync:1"]);
+        assert_eq!(tray(&st), [2, 0, 1, 3]);
+        // An icon that goes away for a while comes back to its place.
+        st.tray[0].hidden = true;
+        assert_eq!(tray(&st), [2, 1, 3]);
+        st.tray[0].hidden = false;
+        assert_eq!(tray(&st), [2, 0, 1, 3]);
+    }
 
     #[test]
     fn mixer_keeps_volume_and_tray_in_place() {
