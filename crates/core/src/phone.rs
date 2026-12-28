@@ -111,18 +111,22 @@ fn plain(link: &str) -> String {
 pub fn card(json: &str) -> Option<Card> {
     let v: Value = serde_json::from_str(json).ok()?;
     let mut c = Card { name: v["body"].as_array()?.iter().find(|b| b["type"] == "TextBlock").and_then(|b| text(b, "text"))?, ..Default::default() };
+    // Above the list are signs, explained in words. The first is about the connection, and while there is one, another
+    // has the battery level.
+    let mut signs = vec![];
+    for b in v["body"].as_array()?.iter().filter(|b| b["customStyle"] != "scroll") {
+        explained(b, &mut signs);
+    }
+    // What follows the first sentence is advice.
+    c.state = signs.first().and_then(|t| t.split(". ").next()).unwrap_or_default().to_string();
+    c.battery = signs.iter().find_map(|t| percent(t));
     let mut parts = vec![];
     collect(&v["body"], &mut parts);
     for p in parts {
         let link = p["selectAction"]["url"].as_str().unwrap_or_default();
         let mut words = vec![];
         texts(p, &mut words);
-        if link.contains("_battery_indicator") {
-            c.battery = text(&p["selectAction"], "title").and_then(|t| percent(&t));
-        } else if link.contains("_connectivity_indicator") {
-            // What follows is advice.
-            c.state = text(&p["selectAction"], "title").map(|t| t.split(". ").next().unwrap_or_default().to_string()).unwrap_or_default();
-        } else if let ([title, when, ..], true) = (&words[..], link.starts_with(SCHEME)) {
+        if let ([title, when, ..], true) = (&words[..], link.starts_with(SCHEME)) {
             c.events.push(Event { title: title.clone(), when: when.clone(), link: plain(link), picture: picture(p) });
         } else if let ([name], Some(kind)) = (&words[..], Kind::of(link)) {
             c.features.push(Feature { kind, name: name.clone(), link: plain(link) });
@@ -138,6 +142,13 @@ pub fn card(json: &str) -> Option<Card> {
 }
 fn text(v: &Value, key: &str) -> Option<String> {
     v[key].as_str().map(str::trim).filter(|t| !t.is_empty()).map(str::to_string)
+}
+/// The words that belong to pictures.
+fn explained(v: &Value, out: &mut Vec<String>) {
+    if v["type"] == "Image" {
+        out.extend(text(v, "tooltip"));
+    }
+    children(v, &mut |c| explained(c, out));
 }
 /// Everything that leads somewhere.
 fn collect<'a>(v: &'a Value, out: &mut Vec<&'a Value>) {
@@ -209,30 +220,32 @@ mod tests {
     use super::*;
     /// Shaped like the real one, with a phone and words of our own.
     fn example(battery: &str) -> String {
-        let row = |link: &str, words: &str| {
-            format!(
-                r#"{{"type":"ColumnSet","columns":[{{"type":"Column","items":[{{"type":"Image","url":"data:image/png;base64,QUJD"}}]}},{{"type":"Column","items":[{words}]}}],"selectAction":{{"type":"Action.OpenUrl","title":"x","url":"{link}"}}}}"#
-            )
+        use serde_json::json;
+        // The signs lead somewhere only while something is wrong.
+        let sign = |words: &str| match percent(words) {
+            Some(_) => json!({"type": "Column", "items": [{"type": "Image", "url": "data:x", "tooltip": words}]}),
+            None => json!({"type": "Column", "items": [{"type": "Image", "url": "data:x", "tooltip": words}], "selectAction": {"title": words, "url": "ms-phone:?indicator"}}),
         };
-        let t = |s: &str| format!(r#"{{"type":"TextBlock","text":"{s}"}}"#);
-        let sign = |what: &str, title: &str| {
-            format!(
-                r#"{{"type":"Column","items":[{{"type":"Container","items":[{{"type":"ColumnSet","columns":[],"selectAction":{{"title":"{title}","url":"ms-phone:?startScenarioId=startmenucompanion_{what}_indicator"}}}}]}}]}}"#
-            )
+        let row = |link: &str, words: &[&str]| {
+            let words: Vec<_> = words.iter().map(|w| json!({"type": "TextBlock", "text": w})).collect();
+            let picture = json!({"type": "Image", "url": "data:image/png;base64,QUJD", "tooltip": "Now 50% off"});
+            json!({"type": "ColumnSet", "columns": [{"type": "Column", "items": [picture]}, {"type": "Column", "items": words}], "selectAction": {"title": "x", "url": link}})
         };
-        format!(
-            r#"{{"type":"AdaptiveCard","body":[{{"type":"ColumnSet","columns":[],"selectAction":{{"title":"Screen","url":"ms-phone:remoting?a=1"}}}},{},
-            {{"type":"ColumnSet","columns":[{},{}]}},
-            {{"type":"Container","items":[{},{},{}]}},{}],
-            "companionActions":[{{"title":"Open Phone Link","url":"ms-phone:?a"}},{{"title":"Open phone screen","url":"ms-phone:remoting?b=2"}}]}}"#,
-            t("Pocket 5"),
-            sign("connectivity", "Connected to your PC. Open Phone Link"),
-            sign("battery", battery),
-            row("ms-phone:messages?a", &t("Messages")),
-            row("ms-phone:filetransfer?a", &t("Send files")),
-            row("https://example.com/", &t("Elsewhere")),
-            row("ms-phone:photos?mediaid=1&cid=9a-b&ref=x", &format!("{},{}", t("New photo"), t("Today at 14:25"))),
-        )
+        json!({
+            "body": [
+                {"type": "ColumnSet", "tooltip": "Screen", "columns": [{"type": "Column", "items": [{"type": "Image", "url": "data:x"}], "selectAction": {"title": "Screen", "url": "ms-phone:remoting?a=1"}}]},
+                {"type": "TextBlock", "text": "Pocket 5"},
+                {"type": "ColumnSet", "columns": [sign("Connected to your PC. Open Phone Link"), sign(battery)]},
+                {"type": "Container", "customStyle": "scroll", "items": [
+                    row("ms-phone:messages?a", &["Messages"]),
+                    row("ms-phone:filetransfer?a", &["Send files"]),
+                    row("https://example.com/", &["Elsewhere"]),
+                    row("ms-phone:photos?mediaid=1&cid=9a-b&ref=x", &["New photo", "Today at 14:25"]),
+                ]},
+            ],
+            "companionActions": [{"title": "Open Phone Link", "url": "ms-phone:?a"}, {"title": "Open phone screen", "url": "ms-phone:remoting?b=2"}],
+        })
+        .to_string()
     }
     #[test]
     fn reads_the_card() {
