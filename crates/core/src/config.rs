@@ -190,6 +190,8 @@ pub struct Bar {
     pub apps_on: AppsOn,
     /// Open panels beside the bar without moving its islands.
     pub floating_panels: bool,
+    /// One strip from side to side while a window fills the screen.
+    pub fill: bool,
     pub hide: Hide,
     /// Only while the bar never hides.
     pub reserve_space: bool,
@@ -344,6 +346,7 @@ impl Default for Bar {
             all_screens: true,
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
+            fill: false,
             hide: Hide::Never,
             reserve_space: true,
             icon_size: 26.0,
@@ -490,6 +493,13 @@ mod tests {
         assert!(!saved.bar.magnify);
     }
 
+    #[test]
+    fn the_bar_stays_as_it_was_until_somebody_asks() {
+        let mut c = Config::parse("[bar]\nmagnify = false");
+        assert!(!c.bar.fill);
+        c.bar.fill = true;
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+    }
     #[test]
     fn round_trip() {
         let mut c = Config::default();

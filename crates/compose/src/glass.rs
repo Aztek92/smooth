@@ -103,6 +103,7 @@ pub struct Glass {
     visible: Cell<bool>,
     pressed: Cell<bool>,
     lifted: Cell<f32>,
+    bare: Cell<bool>,
     fade_until: Cell<Option<Instant>>,
     /// Blurs what other glass of the same window shows underneath.
     frost: RefCell<Option<SpriteVisual>>,
@@ -153,7 +154,7 @@ impl Glass {
         let line = c.CreateRoundedRectangleGeometry()?;
         line.StartAnimation(h!("Offset"), &expr(h!("Vector2(g.px - g.w * g.ax + 0.5, g.py - g.h * g.ay + 0.5)"))?)?;
         line.StartAnimation(h!("Size"), &expr(h!("Vector2(Max(g.w - 1, 0), Max(g.h - 1, 0))"))?)?;
-        line.StartAnimation(h!("CornerRadius"), &expr(h!("Vector2(Min(g.r, g.h / 2) - 0.5, Min(g.r, g.h / 2) - 0.5)"))?)?;
+        line.StartAnimation(h!("CornerRadius"), &expr(h!("Vector2(Max(Min(g.r, g.h / 2) - 0.5, 0), Max(Min(g.r, g.h / 2) - 0.5, 0))"))?)?;
         let shape = c.CreateSpriteShapeWithGeometry(&line)?;
         shape.SetStrokeThickness(1.0)?;
         rim.Shapes()?.Append(&shape)?;
@@ -179,6 +180,7 @@ impl Glass {
             visible: Cell::new(false),
             pressed: Cell::new(false),
             lifted: Cell::new(0.0),
+            bare: Cell::new(false),
             fade_until: Cell::new(None),
             frost: RefCell::new(None),
         })
@@ -357,6 +359,19 @@ impl Glass {
         }
         go(&self.root, h!("Offset.Y"), None, dy, on, Duration::ZERO)
     }
+    /// Only what is in it can be seen, because it lies on glass that is there for several.
+    pub fn bare(&self, on: bool, time: Duration) -> Result<()> {
+        if self.bare.replace(on) == on {
+            return Ok(());
+        }
+        let to = if on { 0.0 } else { 1.0 };
+        let parts: [Visual; 4] = [self.shadow.cast()?, self.backdrop.cast()?, self.tint.cast()?, self.rim.cast()?];
+        parts.iter().try_for_each(|v| fade(v, None, to, time, Duration::ZERO))
+    }
+    /// It lies flush with what is next to it, so it throws no shadow there.
+    pub fn flush(&self) -> Result<()> {
+        self.shadow.SetIsVisible(false)
+    }
     /// The point that stays while the glass grows, for expressions about it.
     pub(crate) fn rest(&self, v: &Visual) -> Result<()> {
         let x = self.gfx.compositor.CreateExpressionAnimationWithExpression(h!("Vector3(g.px, g.py, 0)"))?;
@@ -380,10 +395,24 @@ impl Glass {
         if time.is_zero() || !self.visible() {
             return self.hide();
         }
+        self.fade_out(time)?;
+        zoom(&self.root, None, 0.96, time)
+    }
+    /// Appear in place. On its way out it turns around where it is.
+    pub fn fade_in(&self, time: Duration) -> Result<()> {
+        let from = (!self.leaving()).then_some(0.0);
+        self.visible.set(true);
+        self.fade_until.set(None);
+        self.root.SetIsVisible(true)?;
+        fade(&self.root, from, 1.0, time, Duration::ZERO)
+    }
+    pub fn fade_out(&self, time: Duration) -> Result<()> {
+        if time.is_zero() || !self.visible() {
+            return self.hide();
+        }
         self.visible.set(false);
         self.fade_until.set(Some(Instant::now() + time));
-        fade(&self.root, None, 0.0, time, Duration::ZERO)?;
-        zoom(&self.root, None, 0.96, time)
+        fade(&self.root, None, 0.0, time, Duration::ZERO)
     }
     /// On its way out, but still to be seen.
     pub fn leaving(&self) -> bool {

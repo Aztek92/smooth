@@ -87,6 +87,9 @@ or another language is [a small change](CONTRIBUTING.md#languages).
 
 Each of these can be handed back to Windows in the settings.
 
+Turn on *Settings → Bar → Fill the bar* to make the bar one strip of glass from side to side while a window fills the screen. Without one, it is
+islands again.
+
 Turn on *Settings → Bar → Floating panels* to open Start, search, quick settings and other panels above the bar without moving its icons.
 If the bar is at the top, panels open below it. Turn the switch off to let the islands expand again.
 

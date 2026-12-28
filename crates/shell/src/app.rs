@@ -1346,7 +1346,8 @@ impl App {
     /// Keep maximised windows off the bar, or keep an eye on whether they reach it.
     fn reserve(&mut self) {
         let c = &self.st.cfg;
-        wins::FOLLOW.store(c.bar.hide == Hide::Covered, Relaxed);
+        // A bar that fills has to hear when a window is maximised; nothing else tells about the button for it.
+        wins::FOLLOW.store(c.bar.hide == Hide::Covered || c.bar.fill, Relaxed);
         let on = c.bar.reserve_space && c.bar.hide == Hide::Never && c.general.replace_taskbar && !self.run.trial;
         for s in &mut self.screens {
             s.reserve(&self.st, on);
@@ -1459,6 +1460,13 @@ impl App {
             let top = self.st.wins.iter().find(|w| w.monitor == s.m.id && !w.minimized).map(|w| w.hwnd);
             if [Some(front), top].into_iter().flatten().any(|h| wins::fullscreen(h) == Some(s.m.id)) {
                 covered.push(s.m.id);
+            }
+        }
+        for s in &mut self.screens {
+            // What is full screen has no bar next to it.
+            let filled = self.st.cfg.bar.fill && !covered.contains(&s.m.id) && self.st.wins.iter().any(|w| !w.minimized && wins::fills(w.hwnd, s.m.id));
+            if std::mem::replace(&mut s.filled, filled) != filled {
+                self.dirty |= topic::VIEW;
             }
         }
         let front_is_game = !covered.is_empty() && {
@@ -2138,6 +2146,10 @@ impl App {
         };
         if g(&was) != g(&now) {
             self.take_over();
+            self.look_around();
+        }
+        if was.bar.fill != now.bar.fill {
+            self.reserve();
             self.look_around();
         }
         if !now.alerts.shots || !now.feeds.clipboard {

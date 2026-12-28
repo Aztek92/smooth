@@ -189,6 +189,15 @@ reaches it), whether the pointer called it back, whether something of it is open
 - To notice windows that come close, Smooth listens to the end of every move, and to changes of place only from the thread of the window in
   front: listened to globally, they are reported for everything that moves, the pointer included. A look every two seconds catches the rest.
 
+## In one piece
+
+If the settings ask for it, the bar is one strip of glass (`Overlay::unite`) on every screen that a window fills (`wins::fills`: maximised, or as large as the work area). It is
+exactly as high as what the bar reserves, and takes clicks everywhere. The islands stay what they are and where they are; only their own glass
+fades (`Glass::bare`). A panel, a message higher than the strip and an island being dragged keep theirs. Next to something full screen there is no bar, so no
+strip either.
+
+Nothing announces that a window was maximised by its button, so with this setting changes of place are listened to.
+
 ## Moving windows
 
 A preview dragged out of the bar becomes a card of its own (`Overlay::haul`). It follows the pointer without a spring, on every

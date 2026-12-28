@@ -8,7 +8,7 @@ use crate::views;
 use crate::win;
 use smooth_compose::parts::{Frame, Lens};
 use smooth_compose::play::{Away, Carrier, Held, Touch};
-use smooth_compose::{Backdrop, Bitmap, Gfx, GlassStyle, Layer, Thumbs};
+use smooth_compose::{Backdrop, Bitmap, Gfx, Glass, GlassStyle, Layer, Shape, Thumbs};
 use smooth_core::config::{Edge, Island};
 use smooth_core::{rect, Rect};
 use smooth_motion::Motion;
@@ -137,6 +137,10 @@ pub struct Overlay {
     pub input_bounds: (i32, i32, i32, i32),
     gfx: Rc<Gfx>,
     _target: DesktopWindowTarget,
+    /// One piece of glass from side to side, under the islands while a window fills the screen.
+    band: Option<Glass>,
+    /// A window fills this screen, up to the bar.
+    pub filled: bool,
     /// The islands, and what opens above them.
     bars: ContainerVisual,
     panels: ContainerVisual,
@@ -207,6 +211,8 @@ impl Overlay {
             input_bounds: (0, 0, 1, 1),
             gfx: gfx.clone(),
             _target: target,
+            band: None,
+            filled: false,
             bars,
             panels,
             touch,
@@ -276,6 +282,9 @@ impl Overlay {
         for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
             s.redo(&cx, &self.style)?;
         }
+        if let Some(b) = &self.band {
+            b.style(&self.style, &st.pal)?;
+        }
         self.target = None;
         Ok(())
     }
@@ -315,6 +324,54 @@ impl Overlay {
         self.strip_at = None;
     }
 
+    /// The bar is one piece now.
+    fn whole(&self) -> bool {
+        self.filled && self.side == Side::Here
+    }
+    /// All that is kept free for the bar, in pixels: exactly as high as `reserve` has it, or a line of the desktop would show.
+    fn band_place(&self, st: &State) -> Rect {
+        let h = (layout::STRIP * self.scale).round();
+        rect(0.0, if st.cfg.bar.edge == Edge::Bottom { self.m.h as f32 - h } else { 0.0 }, self.m.w as f32, h)
+    }
+    /// Is this point, in units of the interface, on the bar while that is one piece? There may be no island there.
+    pub fn on_band(&self, st: &State, x: f32, y: f32) -> bool {
+        self.whole() && self.band_place(st).contains(x * self.scale, y * self.scale)
+    }
+    /// One strip of glass with everything on it, or a piece for each island.
+    fn unite(&mut self, st: &State, motion: Motion, held: Option<Island>) -> Result<()> {
+        let (whole, time) = (self.whole(), motion.popover());
+        if whole && self.band.is_none() {
+            let b = Glass::new(&self.gfx, (self.m.w as f32, self.m.h as f32))?;
+            b.style(&self.style, &st.pal)?;
+            b.flush()?;
+            self.bars.Children()?.InsertAtBottom(&b.root)?;
+            self.band = Some(b);
+        }
+        if let Some(b) = &self.band {
+            // Past the edges of the screen, so that its rim only shows towards the windows.
+            const OVER: f32 = 4.0;
+            let r = self.band_place(st);
+            let y = if st.cfg.bar.edge == Edge::Bottom { r.y } else { r.y - OVER };
+            b.move_to(Shape { rect: rect(r.x - OVER, y, r.w + 2.0 * OVER, r.h + OVER), radius: 0.0 }, None)?;
+            if whole != b.visible() {
+                if whole {
+                    b.fade_in(time)?;
+                } else {
+                    b.fade_out(time)?;
+                }
+            }
+        }
+        // Islands that are leaving stay as they are.
+        if self.side != Side::Gone {
+            for (i, s) in &self.bar {
+                // A panel, a message that is higher than the strip and what hangs on the pointer have glass of their own.
+                let flat = matches!(s.what, What::Island(_)) && s.rect.h <= views::bar::PILL_H && held != Some(*i);
+                s.glass.bare(whole && flat, time)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Bring everything on this screen in line with the state.
     pub fn refresh(&mut self, st: &State, motion: Motion, shown: &Shown, dirty: u32) -> Result<()> {
         let sh = self.gfx.shared.clone();
@@ -344,6 +401,11 @@ impl Overlay {
             }
         }
         let bottom = st.cfg.bar.edge == Edge::Bottom;
+        if self.whole() {
+            for (_, r) in places.iter_mut().filter(|p| p.1.h <= views::bar::PILL_H) {
+                r.y += if bottom { layout::SINK } else { -layout::SINK };
+            }
+        }
         let edge = if bottom { (0.5, 1.0) } else { (0.5, 0.0) };
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
         let size = (self.m.w as f32, self.m.h as f32);
@@ -399,6 +461,7 @@ impl Overlay {
             self.leaving.push((s, c));
         }
 
+        self.unite(st, motion, shown.held.map(|h| h.0))?;
         if first {
             self.carry(st, motion, None, |i| self.side.shows(i).then_some(true));
         }
@@ -596,6 +659,10 @@ impl Overlay {
             let strip = (2.0 * k).round().max(2.0) as i32;
             let y = if st.cfg.bar.edge == Edge::Bottom { self.m.h - strip } else { 0 };
             v.push((0, y, self.m.w, y + strip, 0));
+        }
+        if self.whole() {
+            let r = self.band_place(st);
+            v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, 0));
         }
         let resting: Vec<Rect> = self.bar.iter().filter(|b| self.side.shows(b.0) && matches!(b.1.what, What::Island(_))).map(|b| self.to_the_edge(st, b.0, b.1.rect)).collect();
         for r in resting {
@@ -885,6 +952,7 @@ impl Overlay {
         for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
             soon(s.tick(now));
         }
+        soon(self.band.as_ref().and_then(|b| b.tick(now).ok().flatten()));
         self.leaving.retain_mut(|(s, c)| {
             let t = s.tick(now);
             soon(t);
