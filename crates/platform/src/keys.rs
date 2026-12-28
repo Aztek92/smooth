@@ -325,7 +325,12 @@ fn mask_key() -> bool {
 }
 
 fn press(v: VIRTUAL_KEY, up: bool) -> INPUT {
-    INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: v, dwFlags: if up { KEYEVENTF_KEYUP } else { Default::default() }, dwExtraInfo: OURS, ..Default::default() } } }
+    let mut flags = if up { KEYEVENTF_KEYUP } else { Default::default() };
+    if matches!(v, VK_LEFT | VK_RIGHT | VK_LWIN) {
+        // Without this the arrows are those of the number pad.
+        flags |= KEYEVENTF_EXTENDEDKEY;
+    }
+    INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: v, dwFlags: flags, dwExtraInfo: OURS, ..Default::default() } } }
 }
 /// Press Ctrl+V for the user.
 pub fn paste() {
@@ -333,9 +338,24 @@ pub fn paste() {
         SendInput(&[press(VK_CONTROL, false), press(VK_V, false), press(VK_V, true), press(VK_CONTROL, true)], size_of::<INPUT>() as i32);
     }
 }
+/// Go to the next virtual desktop, or to the one before. Windows has no public interface for that, only its shortcut.
+pub fn desktop(next: bool) {
+    // Together with one of these it would be another shortcut, and letting go of it here would confuse whoever holds it.
+    if held(&[VK_LWIN, VK_RWIN, VK_SHIFT, VK_CONTROL, VK_MENU]) {
+        return;
+    }
+    let arrow = if next { VK_RIGHT } else { VK_LEFT };
+    let keys = [press(VK_LWIN, false), press(VK_LCONTROL, false), press(arrow, false), press(arrow, true), press(VK_LCONTROL, true), press(VK_LWIN, true)];
+    unsafe {
+        SendInput(&keys, size_of::<INPUT>() as i32);
+    }
+}
+fn held(keys: &[VIRTUAL_KEY]) -> bool {
+    keys.iter().any(|k| unsafe { GetAsyncKeyState(k.0 as i32) } < 0)
+}
 /// Is something held down that would turn Ctrl+V into something else, or Enter, which would repeat?
 pub fn busy() -> bool {
-    [VK_LWIN, VK_RWIN, VK_SHIFT, VK_CONTROL, VK_MENU, VK_RETURN, VK_V].iter().any(|k| unsafe { GetAsyncKeyState(k.0 as i32) } < 0)
+    held(&[VK_LWIN, VK_RWIN, VK_SHIFT, VK_CONTROL, VK_MENU, VK_RETURN, VK_V])
 }
 
 unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {

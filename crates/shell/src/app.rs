@@ -179,8 +179,10 @@ pub struct App {
     pub last: (i32, i32),
     /// Cursor position when the switcher opened; hover selection waits until it moves.
     pub switch_cursor: Option<(i32, i32)>,
-    /// Parts of a wheel step not used yet.
+    /// Parts of a step of the volume not used yet.
     pub turned: i32,
+    /// The wheel over the bar when it goes through the desktops.
+    pub wheel: smooth_core::wheel::Wheel,
     pub grab: crate::input::Grab,
     pub focus_tray: bool,
     pub focus: Option<(isize, Slot, Place)>,
@@ -298,6 +300,7 @@ impl App {
             switch_cursor: None,
             key_used: false,
             turned: 0,
+            wheel: Default::default(),
             grab: crate::input::Grab::None,
             focus_tray: false,
             focus: None,

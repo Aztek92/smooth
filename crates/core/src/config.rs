@@ -49,6 +49,10 @@ choice!(
     /// What the disk island tells: the space that is left, or how busy the drive is.
     DiskShows { Free, Activity }
 );
+choice!(
+    /// What the wheel does over the bar: change the volume, over the pill and the status, or go to another virtual desktop.
+    WheelTurns { Volume, Desktops }
+);
 choice!(Glass { Live, Wallpaper, Solid });
 choice!(Theme { Dark, Light, Auto });
 choice!(MotionStyle { Springy, Calm });
@@ -197,6 +201,7 @@ pub struct Bar {
     pub icon_size: f32,
     pub magnify: bool,
     pub middle_click_closes: bool,
+    pub wheel: WheelTurns,
     pub labels: bool,
     pub disk: DiskShows,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
@@ -349,6 +354,7 @@ impl Default for Bar {
             icon_size: 26.0,
             magnify: true,
             middle_click_closes: false,
+            wheel: WheelTurns::Volume,
             labels: true,
             disk: DiskShows::Free,
             pins: None,
@@ -519,6 +525,14 @@ mod tests {
         c.bar.toggle_tray_pin("app:chat:1");
         assert_eq!(c.bar.order.last(), Some(&Island::Tray));
         assert_eq!(c.bar.order.iter().filter(|i| **i == Island::Tray).count(), 1);
+    }
+    #[test]
+    fn the_wheel_changes_the_volume_until_somebody_asks_for_desktops() {
+        let mut c = Config::parse("[bar]\nmagnify = false");
+        assert_eq!(c.bar.wheel, WheelTurns::Volume);
+        c.bar.wheel = WheelTurns::Desktops;
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+        assert_eq!(Config::parse("[bar]\nwheel = \"nonsense\"").bar.wheel, WheelTurns::Volume);
     }
     #[test]
     fn languages_round_trip() {

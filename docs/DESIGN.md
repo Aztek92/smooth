@@ -201,6 +201,11 @@ Windows keeps it on its screen otherwise. Everything is posted, never sent, so a
 
 The live picture is moved, not registered again, or it would blink with every step of the mouse.
 
+## The wheel
+
+The wheel over the bar changes the volume, or, if so set, presses Win+Ctrl+← or →, the only public way to another virtual desktop. Windows does not
+pass that on while a program running as administrator is in front. A notch is a step, and so is a whole swipe on a touchpad (`core/wheel.rs`).
+
 ## Notification-area icons
 
 Programs send their icons to the window of class `Shell_TrayWnd`. Smooth has one of the same name in front of Explorer's, reads each request, and
